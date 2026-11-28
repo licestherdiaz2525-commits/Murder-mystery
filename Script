@@ -1,0 +1,1916 @@
+-- SCRIPT HUB V11.1
+-- MM2 | OBSIDIAN EDITION
+-- WINDUI | MOBILE OPEN BUTTON
+
+local P = game:GetService("Players")
+local TS = game:GetService("TweenService")
+local RS = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local CAS = game:GetService("ContextActionService")
+
+local me = P.LocalPlayer
+if not me then return end
+
+local pg = me:WaitForChild("PlayerGui",15)
+if not pg then return end
+
+local env = getgenv and getgenv() or _G
+
+if type(env.SHMM2Cleanup) == "function" then
+    pcall(env.SHMM2Cleanup)
+end
+
+for _,name in ipairs({
+    "SH_V4","SH_V5","SH_V6","SH_V8",
+    "SH_V9","SH_V10","SH_V11",
+    "SH_V111","SH_MM2","SH_MM2_V3",
+    "SH_ULTIMATE"
+}) do
+    local old = pg:FindFirstChild(name)
+    if old then old:Destroy() end
+end
+
+-- WINDUI LIBRARY
+
+local WindUI
+
+for _,url in ipairs({
+    "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
+    "https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"
+}) do
+    local ok,result = pcall(function()
+        return loadstring(game:HttpGet(url))()
+    end)
+
+    if ok and type(result) == "table"
+        and type(result.CreateWindow) == "function" then
+
+        WindUI = result
+        break
+    end
+end
+
+if not WindUI then
+    warn("[SH] WindUI loading failed")
+    return
+end
+
+-- COLORS
+
+local C = {
+    Dark = Color3.fromRGB(10,12,19),
+    Card = Color3.fromRGB(24,27,39),
+    Edge = Color3.fromRGB(48,52,70),
+    Purple = Color3.fromRGB(193,159,255),
+    White = Color3.fromRGB(247,248,255),
+    Gray = Color3.fromRGB(151,158,181),
+    Green = Color3.fromRGB(101,229,165),
+    Red = Color3.fromRGB(255,99,125),
+    Blue = Color3.fromRGB(112,168,255),
+    Gold = Color3.fromRGB(244,203,128)
+}
+
+-- CONFIGURATION
+
+local cfg = {
+    MurdererESP = false,
+    SheriffESP = false,
+    SurvivorESP = false,
+    GunESP = false,
+
+    Hitbox = false,
+    HitPart = "Head",
+    HitSize = 2,
+    Transparency = .75,
+    HitTarget = "Murderer",
+
+    AutoShoot = false,
+
+    Fly = false,
+    Noclip = false,
+    FlySpeed = 40,
+
+    Theme = "Dark",
+    Accent = "Purple",
+    BackgroundTransparency = .35
+}
+
+local running = true
+local connections = {}
+local errors = {}
+local markers = {}
+local hitboxes = {}
+local collisions = {}
+local controls = {}
+
+local Window
+local menuOpen = true
+
+-- UTILITIES
+
+local function new(class,parent,props)
+    local obj = Instance.new(class)
+
+    for k,v in pairs(props or {}) do
+        obj[k] = v
+    end
+
+    obj.Parent = parent
+    return obj
+end
+
+local function connect(signal,fn)
+    local c = signal:Connect(fn)
+    table.insert(connections,c)
+    return c
+end
+
+local function corner(obj,r)
+    return new("UICorner",obj,{
+        CornerRadius = UDim.new(0,r)
+    })
+end
+
+local function edge(obj,color,thickness)
+    return new("UIStroke",obj,{
+        Color = color,
+        Thickness = thickness or 1
+    })
+end
+
+local function tween(obj,time,props)
+    local animation = TS:Create(
+        obj,
+        TweenInfo.new(
+            time,
+            Enum.EasingStyle.Quint,
+            Enum.EasingDirection.Out
+        ),
+        props
+    )
+
+    animation:Play()
+    return animation
+end
+
+local function text(parent,str,size,x,y,w,h,color)
+    return new("TextLabel",parent,{
+        Text = str,
+        TextSize = size,
+        Font = Enum.Font.GothamMedium,
+        TextColor3 = color or C.White,
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(x,y),
+        Size = UDim2.fromOffset(w,h),
+        TextWrapped = true,
+        Active = false
+    })
+end
+
+local function frame(parent,x,y,w,h,color)
+    return new("Frame",parent,{
+        Position = UDim2.fromOffset(x,y),
+        Size = UDim2.fromOffset(w,h),
+        BackgroundColor3 = color,
+        BorderSizePixel = 0
+    })
+end
+
+local function notify(message,duration)
+    pcall(function()
+        WindUI:Notify({
+            Title = "SCRIPT HUB",
+            Content = tostring(message),
+            Duration = duration or 3
+        })
+    end)
+end
+
+local function safe(name,fn,...)
+    local ok,result = pcall(fn,...)
+
+    if not ok then
+        local message = tostring(result)
+
+        if errors[name] ~= message then
+            warn("[SH]["..name.."]",message)
+        end
+
+        errors[name] = message
+    else
+        errors[name] = nil
+    end
+
+    return ok,result
+end
+
+local gui = new("ScreenGui",pg,{
+    Name = "SH_V111",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    DisplayOrder = 250,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+})
+
+-- PLAYER DETECTION
+
+local function alive(p)
+    local hum = p and p.Character
+        and p.Character:FindFirstChildOfClass("Humanoid")
+
+    return hum and hum.Health > 0
+end
+
+local function findTool(container,name)
+    if not container then return nil end
+
+    for _,obj in ipairs(container:GetChildren()) do
+        if obj:IsA("Tool")
+            and obj.Name:lower() == name then
+
+            return obj
+        end
+    end
+end
+
+local function ownsTool(p,name)
+    return findTool(p.Character,name)
+        or findTool(
+            p:FindFirstChildOfClass("Backpack"),
+            name
+        )
+end
+
+local function confirmedRole(p)
+    local r = p:GetAttribute("Role")
+
+    if not r and p.Character then
+        r = p.Character:GetAttribute("Role")
+    end
+
+    local value = p:FindFirstChild("Role")
+
+    if not r and value
+        and value:IsA("StringValue") then
+
+        r = value.Value
+    end
+
+    return typeof(r) == "string"
+        and r:lower() or nil
+end
+
+local function role(p)
+    local r = confirmedRole(p)
+
+    if r == "murderer"
+        or ownsTool(p,"knife") then
+
+        return "Murderer",C.Red
+    end
+
+    if r == "sheriff"
+        or ownsTool(p,"gun") then
+
+        return "Sheriff",C.Blue
+    end
+
+    return "Survivor",C.Green
+end
+
+-- DROPPED GUN DETECTION
+
+local function scanGuns()
+    local found = {}
+
+    for _,obj in ipairs(workspace:GetDescendants()) do
+        local name = obj.Name:lower():gsub("[%s_%-]","")
+
+        if name == "gundrop"
+            or name == "droppedgun"
+            or name == "gundropped" then
+
+            local part = obj:IsA("BasePart")
+                and obj
+                or obj:FindFirstChildWhichIsA(
+                    "BasePart",true
+                )
+
+            if part then
+                local equipped = false
+
+                for _,p in ipairs(P:GetPlayers()) do
+                    if p.Character
+                        and part:IsDescendantOf(p.Character) then
+
+                        equipped = true
+                        break
+                    end
+                end
+
+                if not equipped then
+                    found[obj] = part
+                end
+            end
+        end
+    end
+
+    return found
+end
+
+local function nearestGun()
+    local hrp = me.Character
+        and me.Character:FindFirstChild("HumanoidRootPart")
+
+    if not hrp then return nil end
+
+    local best
+    local distance = math.huge
+
+    for _,part in pairs(scanGuns()) do
+        local d = (part.Position-hrp.Position).Magnitude
+
+        if d < distance then
+            best = part
+            distance = d
+        end
+    end
+
+    return best
+end
+
+-- ESP SYSTEM
+
+local function removeMarker(key)
+    local m = markers[key]
+    if not m then return end
+
+    m.Highlight:Destroy()
+    m.Billboard:Destroy()
+
+    markers[key] = nil
+end
+
+local function clearESP()
+    for key in pairs(markers) do
+        removeMarker(key)
+    end
+end
+
+local function mark(key,obj,part,color,caption)
+    local m = markers[key]
+
+    if m and (
+        m.Object ~= obj
+        or m.Billboard.Adornee ~= part
+    ) then
+        removeMarker(key)
+        m = nil
+    end
+
+    if not m then
+        local h = new("Highlight",obj,{
+            Adornee = obj,
+            FillTransparency = .85,
+            OutlineTransparency = 0,
+            DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        })
+
+        local billboard = new("BillboardGui",gui,{
+            Adornee = part,
+            Size = UDim2.fromOffset(180,45),
+            StudsOffset = Vector3.new(0,2.5,0),
+            AlwaysOnTop = true
+        })
+
+        local label = text(
+            billboard,caption,
+            13,0,0,180,45,color
+        )
+
+        label.TextStrokeTransparency = .2
+
+        m = {
+            Highlight = h,
+            Billboard = billboard,
+            Label = label,
+            Object = obj
+        }
+
+        markers[key] = m
+    end
+
+    m.Highlight.FillColor = color
+    m.Highlight.OutlineColor = color
+    m.Label.TextColor3 = color
+    m.Label.Text = caption
+end
+
+local drops = {}
+local lastScan = -math.huge
+
+local function updateESP()
+    local active = {}
+
+    for _,p in ipairs(P:GetPlayers()) do
+        if p ~= me and alive(p) then
+            local r,color = role(p)
+            local head = p.Character:FindFirstChild("Head")
+
+            if head and cfg[r.."ESP"] then
+                active[p] = true
+
+                local caption = r == "Survivor"
+                    and "UNCONFIRMED"
+                    or r:upper()
+
+                mark(
+                    p,p.Character,head,color,
+                    caption.."\n"..p.DisplayName
+                )
+            end
+        end
+    end
+
+    if cfg.GunESP then
+        if os.clock()-lastScan >= 1 then
+            lastScan = os.clock()
+            drops = scanGuns()
+        end
+
+        for obj,part in pairs(drops) do
+            if obj.Parent and part.Parent then
+                active[obj] = true
+                mark(obj,part,part,C.Gold,"DROPPED GUN")
+            end
+        end
+    else
+        drops = {}
+        lastScan = -math.huge
+    end
+
+    for key in pairs(markers) do
+        if not active[key] then
+            removeMarker(key)
+        end
+    end
+end
+
+-- HITBOX SYSTEM
+
+local function restoreHitbox(part)
+    local data = hitboxes[part]
+    if not data then return end
+
+    if data.Box then
+        data.Box:Destroy()
+    end
+
+    if part.Parent then
+        part.Size = data.Size
+        part.CanCollide = data.Collision
+        part.LocalTransparencyModifier = data.Transparency
+    end
+
+    hitboxes[part] = nil
+end
+
+local function clearHitboxes()
+    for part in pairs(hitboxes) do
+        restoreHitbox(part)
+    end
+end
+
+local function updateHitboxes()
+    if not cfg.Hitbox then
+        clearHitboxes()
+        return
+    end
+
+    local active = {}
+
+    for _,p in ipairs(P:GetPlayers()) do
+        if p ~= me and alive(p) then
+            local permitted =
+                cfg.HitTarget == "Everyone"
+                or role(p) == "Murderer"
+
+            if permitted then
+                local part
+
+                if cfg.HitPart == "Head" then
+                    part = p.Character:FindFirstChild("Head")
+                else
+                    part = p.Character:FindFirstChild("UpperTorso")
+                        or p.Character:FindFirstChild("Torso")
+                end
+
+                if part and part:IsA("BasePart") then
+                    active[part] = true
+
+                    local data = hitboxes[part]
+
+                    if not data then
+                        data = {
+                            Size = part.Size,
+                            Collision = part.CanCollide,
+                            Transparency = part.LocalTransparencyModifier
+                        }
+
+                        hitboxes[part] = data
+
+                        data.Box = new("SelectionBox",gui,{
+                            Adornee = part,
+                            Color3 = C.Red,
+                            SurfaceColor3 = C.Red,
+                            SurfaceTransparency = cfg.Transparency,
+                            LineThickness = .035
+                        })
+                    end
+
+                    part.Size = data.Size*cfg.HitSize
+                    part.CanCollide = false
+                    part.LocalTransparencyModifier = cfg.Transparency
+
+                    data.Box.SurfaceTransparency =
+                        cfg.Transparency
+                end
+            end
+        end
+    end
+
+    for part in pairs(hitboxes) do
+        if not active[part] then
+            restoreHitbox(part)
+        end
+    end
+end
+
+-- AUTO SHOOT SHERIFF
+
+local lastShot = 0
+
+local function autoShoot()
+    if not cfg.AutoShoot then return end
+    if confirmedRole(me) ~= "sheriff" then return end
+    if UIS:GetFocusedTextBox() then return end
+
+    local gun = findTool(me.Character,"gun")
+
+    if not gun or not gun.Enabled then return end
+    if os.clock()-lastShot < 1.2 then return end
+
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+
+    local params = RaycastParams.new()
+
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances =
+        me.Character and {me.Character} or {}
+
+    local result = workspace:Raycast(
+        camera.CFrame.Position,
+        camera.CFrame.LookVector*500,
+        params
+    )
+
+    if not result then return end
+
+    for _,p in ipairs(P:GetPlayers()) do
+        if p ~= me and alive(p)
+            and role(p) == "Murderer"
+            and result.Instance:IsDescendantOf(p.Character) then
+
+            lastShot = os.clock()
+
+            gun:Activate()
+
+            task.delay(.1,function()
+                if gun.Parent then
+                    gun:Deactivate()
+                end
+            end)
+
+            return
+        end
+    end
+end
+
+-- NOCLIP SYSTEM
+
+local function restoreCollision()
+    for part,value in pairs(collisions) do
+        if part.Parent then
+            part.CanCollide = value
+        end
+    end
+
+    table.clear(collisions)
+end
+
+local function updateNoclip()
+    if not cfg.Noclip then
+        restoreCollision()
+        return
+    end
+
+    if not me.Character then return end
+
+    for _,part in ipairs(me.Character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            if collisions[part] == nil then
+                collisions[part] = part.CanCollide
+            end
+
+            part.CanCollide = false
+        end
+    end
+end
+
+-- FLIGHT SYSTEM
+
+local flyRoot
+local attachment
+local velocity
+local vertical = 0
+local flightActions = false
+
+local function unbindFlight()
+    CAS:UnbindAction("SH_MM2_UP")
+    CAS:UnbindAction("SH_MM2_DOWN")
+
+    flightActions = false
+    vertical = 0
+end
+
+local function bindFlight()
+    if flightActions then return end
+    flightActions = true
+
+    local function movement(direction)
+        return function(_,state)
+            if state == Enum.UserInputState.Begin then
+                vertical = direction
+
+            elseif state == Enum.UserInputState.End
+                or state == Enum.UserInputState.Cancel then
+
+                if vertical == direction then
+                    vertical = 0
+                end
+            end
+
+            return Enum.ContextActionResult.Sink
+        end
+    end
+
+    CAS:BindAction(
+        "SH_MM2_UP",
+        movement(1),
+        UIS.TouchEnabled,
+        Enum.KeyCode.E
+    )
+
+    CAS:BindAction(
+        "SH_MM2_DOWN",
+        movement(-1),
+        UIS.TouchEnabled,
+        Enum.KeyCode.Q
+    )
+
+    if UIS.TouchEnabled then
+        CAS:SetTitle("SH_MM2_UP","UP")
+        CAS:SetTitle("SH_MM2_DOWN","DOWN")
+
+        CAS:SetPosition(
+            "SH_MM2_UP",
+            UDim2.fromScale(.2,.35)
+        )
+
+        CAS:SetPosition(
+            "SH_MM2_DOWN",
+            UDim2.fromScale(.2,.52)
+        )
+    end
+end
+
+local function stopFly()
+    if velocity then velocity:Destroy() end
+    if attachment then attachment:Destroy() end
+
+    velocity = nil
+    attachment = nil
+    flyRoot = nil
+end
+
+local function updateFly()
+    local char = me.Character
+
+    local hum = char
+        and char:FindFirstChildOfClass("Humanoid")
+
+    local hrp = char
+        and char:FindFirstChild("HumanoidRootPart")
+
+    if not cfg.Fly
+        or not hrp
+        or not hum
+        or hum.Health <= 0 then
+
+        stopFly()
+        return
+    end
+
+    if flyRoot ~= hrp then
+        stopFly()
+
+        flyRoot = hrp
+
+        attachment = new("Attachment",hrp,{
+            Name = "SHFlightAttachment"
+        })
+
+        velocity = new("LinearVelocity",hrp,{
+            Name = "SHFlightVelocity",
+            Attachment0 = attachment,
+            MaxForce = 100000,
+            RelativeTo = Enum.ActuatorRelativeTo.World,
+            VectorVelocity = Vector3.zero
+        })
+    end
+
+    velocity.VectorVelocity =
+        hum.MoveDirection*cfg.FlySpeed
+        +Vector3.new(0,vertical*cfg.FlySpeed,0)
+end
+
+-- TELEPORT TO GUN
+
+local teleporting = false
+
+local function teleportToGun()
+    if teleporting then return end
+
+    local hrp = me.Character
+        and me.Character:FindFirstChild("HumanoidRootPart")
+
+    if not hrp or not alive(me) then
+        notify("Character unavailable")
+        return
+    end
+
+    local gun = nearestGun()
+
+    if not gun then
+        notify("No dropped gun detected")
+        return
+    end
+
+    teleporting = true
+
+    local ok = safe("Teleport",function()
+        local destination =
+            gun.Position+Vector3.new(0,3,0)
+
+        hrp.CFrame =
+            CFrame.new(destination)*hrp.CFrame.Rotation
+
+        task.wait(.4)
+
+        local arrived = hrp.Parent
+            and (hrp.Position-destination).Magnitude < 8
+
+        notify(
+            arrived
+            and "Teleport complete"
+            or "Teleport blocked"
+        )
+    end)
+
+    teleporting = false
+
+    if not ok then
+        notify("Teleport failed")
+    end
+end
+
+-- EMOTES
+
+local emoteTrack
+
+local function stopEmote()
+    if emoteTrack then
+        emoteTrack:Stop(.2)
+        emoteTrack:Destroy()
+        emoteTrack = nil
+    end
+end
+
+local function playEmote(name)
+    stopEmote()
+
+    local char = me.Character
+
+    local hum = char
+        and char:FindFirstChildOfClass("Humanoid")
+
+    if not hum then return end
+
+    local animator = hum:FindFirstChildOfClass("Animator")
+    local animate = char:FindFirstChild("Animate")
+    local group = animate and animate:FindFirstChild(name)
+
+    local anim = group and (
+        group:IsA("Animation") and group
+        or group:FindFirstChildWhichIsA("Animation",true)
+    )
+
+    if animator and anim then
+        local ok,track = pcall(function()
+            return animator:LoadAnimation(anim)
+        end)
+
+        if ok and track then
+            emoteTrack = track
+            track.Priority = Enum.AnimationPriority.Action
+            track.Looped = name:sub(1,5) == "dance"
+            track:Play(.2)
+
+            notify("Playing: "..name)
+            return
+        end
+    end
+
+    local ok,played = pcall(function()
+        return hum:PlayEmoteAsync(name)
+    end)
+
+    notify(
+        ok and played
+        and "Playing: "..name
+        or "Emote unavailable"
+    )
+end
+
+-- CLEANUP
+
+local function cleanup(destroyWindow)
+    if not running then return end
+
+    running = false
+
+    pcall(clearHitboxes)
+    pcall(clearESP)
+    pcall(restoreCollision)
+    pcall(stopFly)
+    pcall(unbindFlight)
+    pcall(stopEmote)
+
+    for _,c in ipairs(connections) do
+        c:Disconnect()
+    end
+
+    if gui.Parent then
+        gui:Destroy()
+    end
+
+    if Window and destroyWindow ~= false then
+        pcall(function()
+            Window:Destroy()
+        end)
+    end
+
+    env.SHMM2Cleanup = nil
+end
+
+env.SHMM2Cleanup = cleanup
+
+connect(gui.Destroying,function()
+    cleanup()
+end)
+
+-- OBSIDIAN EXECUTION ANIMATION
+
+local function playIntro()
+    local intro = frame(gui,0,0,350,375,C.Dark)
+
+    intro.AnchorPoint = Vector2.new(.5,.5)
+    intro.Position = UDim2.fromScale(.5,.5)
+
+    corner(intro,25)
+
+    local introEdge = edge(intro,C.Purple,1.5)
+
+    new("UIGradient",intro,{
+        Color = ColorSequence.new(
+            Color3.fromRGB(31,35,52),
+            C.Dark
+        ),
+        Rotation = 135
+    })
+
+    local cam = workspace.CurrentCamera
+
+    local vp = cam and cam.ViewportSize
+        or Vector2.new(800,600)
+
+    new("UIScale",intro,{
+        Scale = math.clamp(
+            math.min(
+                (vp.X-24)/350,
+                (vp.Y-24)/375
+            ),
+            .3,1
+        )
+    })
+
+    local emblem = frame(intro,100,14,150,150,C.Dark)
+    emblem.BackgroundTransparency = 1
+
+    local function ring(size,color,width)
+        local f = new("Frame",emblem,{
+            AnchorPoint = Vector2.new(.5,.5),
+            Position = UDim2.fromScale(.5,.5),
+            Size = UDim2.fromOffset(size,size),
+            BackgroundTransparency = 1
+        })
+
+        corner(f,100)
+        return edge(f,color,width)
+    end
+
+    local halo = ring(145,C.Purple,6)
+    halo.Transparency = .8
+
+    local outer = ring(128,C.White,2)
+    local inner = ring(110,C.Gray,1)
+
+    inner.Transparency = .5
+
+    local orbit = frame(emblem,11,11,128,128,C.Dark)
+    orbit.BackgroundTransparency = 1
+
+    local dot = frame(orbit,60,-4,8,8,C.Purple)
+    corner(dot,10)
+
+    local sh = text(emblem,"SH",58,0,0,150,150,C.White)
+    sh.Font = Enum.Font.GothamBlack
+
+    text(
+        intro,"S C R I P T  H U B",
+        23,0,168,350,36,C.White
+    ).Font = Enum.Font.GothamBold
+
+    text(
+        intro,"OBSIDIAN EDITION",
+        11,0,204,350,22,C.Gray
+    )
+
+    local loading = text(
+        intro,"Checking system...",
+        12,25,245,250,25,C.Gray
+    )
+
+    loading.TextXAlignment = Enum.TextXAlignment.Left
+
+    local percent = text(
+        intro,"0%",
+        13,280,245,45,25,C.White
+    )
+
+    local track = frame(intro,25,276,300,6,C.Edge)
+    corner(track,10)
+
+    local progress = frame(track,0,0,0,6,C.Purple)
+    corner(progress,10)
+
+    text(
+        intro,
+        "No somos responsables si te banean.\n"..
+        "Usa este script bajo tu responsabilidad.",
+        11,25,298,300,50,C.Gold
+    )
+
+    local skipped = false
+
+    local skip = new("TextButton",intro,{
+        Text = "SKIP",
+        TextSize = 10,
+        Font = Enum.Font.GothamBold,
+        TextColor3 = C.White,
+        BackgroundColor3 = C.Card,
+        Position = UDim2.fromOffset(283,10),
+        Size = UDim2.fromOffset(55,24),
+        BorderSizePixel = 0
+    })
+
+    corner(skip,8)
+
+    skip.Activated:Connect(function()
+        skipped = true
+    end)
+
+    local stages = {
+        "Checking system...",
+        "Loading WindUI...",
+        "Preparing controls...",
+        "Loading player profile...",
+        "Finalizing..."
+    }
+
+    local start = os.clock()
+
+    while running and intro.Parent and not skipped do
+        local elapsed = os.clock()-start
+        local p = math.clamp(elapsed/5,0,1)
+
+        orbit.Rotation = elapsed*180
+        progress.Size = UDim2.fromScale(p,1)
+        percent.Text = math.floor(p*100).."%"
+
+        loading.Text = stages[
+            math.min(5,math.floor(p*5)+1)
+        ]
+
+        if p >= 1 then break end
+        task.wait(.03)
+    end
+
+    if not running or not intro.Parent then return end
+
+    if not skipped then
+        loading.Text = "System ready"
+        loading.TextColor3 = C.Green
+
+        percent.Text = "100%"
+        percent.TextColor3 = C.Green
+
+        for _,s in ipairs({halo,outer,inner,introEdge}) do
+            tween(s,.45,{Color = C.Green})
+        end
+
+        tween(progress,.45,{
+            BackgroundColor3 = C.Green
+        })
+
+        tween(dot,.45,{
+            BackgroundColor3 = C.Green
+        })
+
+        tween(sh,.45,{
+            TextColor3 = C.Green
+        })
+
+        task.wait(1.2)
+    end
+
+    if intro.Parent then
+        intro:Destroy()
+    end
+end
+
+safe("Intro",playIntro)
+
+if not running then return end
+
+-- WINDUI WINDOW
+
+local vp = workspace.CurrentCamera
+    and workspace.CurrentCamera.ViewportSize
+    or Vector2.new(800,600)
+
+local openButtonConfig = {
+    Title = "SCRIPT HUB",
+    Icon = "shield",
+    Enabled = true,
+    Draggable = true,
+    OnlyMobile = false,
+    CornerRadius = UDim.new(0,14),
+    StrokeThickness = 2,
+    Color = ColorSequence.new(
+        Color3.fromRGB(110,75,190),
+        Color3.fromRGB(25,27,42)
+    )
+}
+
+Window = WindUI:CreateWindow({
+    Title = "SCRIPT HUB",
+    Author = "MM2 | OBSIDIAN V11.1",
+    Icon = "shield",
+
+    Folder = "MM2ObsidianHub",
+
+    Theme = "Dark",
+    Transparent = true,
+    Resizable = true,
+    HideSearchBar = false,
+
+    SideBarWidth = 125,
+
+    ToggleKey = Enum.KeyCode.RightShift,
+
+    Size = UDim2.fromOffset(
+        math.max(260,math.min(550,vp.X-24)),
+        math.max(240,math.min(430,vp.Y-24))
+    ),
+
+    OpenButton = openButtonConfig
+})
+
+-- ORIGINAL WINDUI OPEN BUTTON
+-- ENABLED ON MOBILE AND PC
+
+safe("Open Button",function()
+    Window:EditOpenButton(openButtonConfig)
+end)
+
+-- TABS
+
+local T = {}
+
+for _,item in ipairs({
+    {"Inicio","house"},
+    {"Visuals","eye"},
+    {"Combat","crosshair"},
+    {"Player","user"},
+    {"Emotes","smile"},
+    {"Teleport","map-pin"},
+    {"Fondos","image"},
+    {"Settings","settings"},
+    {"Update","refresh-cw"}
+}) do
+    T[item[1]] = Window:Tab({
+        Title = item[1],
+        Icon = item[2]
+    })
+end
+
+-- WINDUI HELPERS
+
+local function info(tab,title,desc)
+    return tab:Paragraph({
+        Title = title,
+        Desc = desc
+    })
+end
+
+local function setInfo(obj,desc)
+    pcall(function()
+        obj:SetDesc(tostring(desc))
+    end)
+end
+
+local function toggle(tab,title,key,desc,callback)
+    local control = tab:Toggle({
+        Title = title,
+        Desc = desc or "",
+        Value = cfg[key],
+
+        Callback = function(value)
+            if not running then return end
+
+            cfg[key] = value == true
+
+            if callback then
+                safe(title,callback,cfg[key])
+            end
+        end
+    })
+
+    controls[key] = control
+    return control
+end
+
+local function slider(tab,title,key,min,max,step,callback)
+    return tab:Slider({
+        Title = title,
+        Step = step,
+
+        Value = {
+            Min = min,
+            Max = max,
+            Default = cfg[key]
+        },
+
+        Callback = function(value)
+            cfg[key] = math.clamp(
+                tonumber(value) or cfg[key],
+                min,max
+            )
+
+            if callback then
+                safe(title,callback,cfg[key])
+            end
+        end
+    })
+end
+
+local function dropdown(tab,title,key,values,callback)
+    return tab:Dropdown({
+        Title = title,
+        Values = values,
+        Value = cfg[key],
+
+        Callback = function(value)
+            if type(value) == "table" then
+                value = value[1]
+            end
+
+            if table.find(values,value) then
+                cfg[key] = value
+
+                if callback then
+                    safe(title,callback,value)
+                end
+            end
+        end
+    })
+end
+
+-- PROFILE INSIDE WINDUI
+
+local avatar = ""
+local executor = "Unknown"
+
+pcall(function()
+    executor = tostring(identifyexecutor())
+end)
+
+pcall(function()
+    avatar = P:GetUserThumbnailAsync(
+        me.UserId,
+        Enum.ThumbnailType.HeadShot,
+        Enum.ThumbnailSize.Size150x150
+    )
+end)
+
+T.Inicio:Paragraph({
+    Title = me.DisplayName,
+    Desc = "@"..me.Name.."\nONLINE",
+    Image = avatar,
+    ImageSize = 55
+})
+
+info(
+    T.Inicio,
+    "Bienvenido, socio",
+    "SCRIPT HUB V11.1 | OBSIDIAN EDITION"
+)
+
+info(
+    T.Inicio,
+    "System Detection",
+    "Executor: "..executor..
+    "\nDevice: "..
+    (UIS.TouchEnabled and "Mobile" or "PC")..
+    "\nPlace ID: "..game.PlaceId
+)
+
+local fpsInfo = info(
+    T.Inicio,"Performance","FPS: --"
+)
+
+info(
+    T.Inicio,
+    "Open Menu",
+    "Mobile: SCRIPT HUB button.\n"..
+    "PC: Right Shift.\n"..
+    "The WindUI button is draggable."
+)
+
+T.Inicio:Button({
+    Title = "Minimize Menu",
+    Icon = "minimize",
+
+    Callback = function()
+        safe("Minimize",function()
+            Window:Close()
+        end)
+    end
+})
+
+-- VISUALS
+
+toggle(
+    T.Visuals,
+    "Murderer ESP",
+    "MurdererESP",
+    "Red murderer marker",
+    updateESP
+)
+
+toggle(
+    T.Visuals,
+    "Sheriff ESP",
+    "SheriffESP",
+    "Blue sheriff marker",
+    updateESP
+)
+
+toggle(
+    T.Visuals,
+    "Possible Survivors",
+    "SurvivorESP",
+    "Unconfirmed players",
+    updateESP
+)
+
+toggle(
+    T.Visuals,
+    "Dropped Gun ESP",
+    "GunESP",
+    "Gold dropped gun marker",
+    updateESP
+)
+
+local espInfo = info(
+    T.Visuals,"ESP Status","Detected: 0"
+)
+
+-- COMBAT
+
+toggle(
+    T.Combat,
+    "Hitbox Expander",
+    "Hitbox",
+    "Adjustable local target area",
+
+    function(value)
+        if not value then
+            clearHitboxes()
+        else
+            updateHitboxes()
+        end
+    end
+)
+
+dropdown(
+    T.Combat,
+    "Hitbox Body Part",
+    "HitPart",
+    {"Head","Torso"},
+
+    function()
+        clearHitboxes()
+        updateHitboxes()
+    end
+)
+
+slider(
+    T.Combat,
+    "Hitbox Size",
+    "HitSize",
+    1.5,4,.5,
+    updateHitboxes
+)
+
+slider(
+    T.Combat,
+    "Hitbox Transparency",
+    "Transparency",
+    .25,.95,.05,
+    updateHitboxes
+)
+
+dropdown(
+    T.Combat,
+    "Hitbox Target",
+    "HitTarget",
+    {"Murderer","Everyone"},
+    updateHitboxes
+)
+
+toggle(
+    T.Combat,
+    "Auto Shoot - Sheriff",
+    "AutoShoot",
+    "Manual aiming required"
+)
+
+local combatInfo = info(
+    T.Combat,"Combat Status","OFF"
+)
+
+T.Combat:Button({
+    Title = "Restore Hitboxes",
+
+    Callback = function()
+        cfg.Hitbox = false
+        clearHitboxes()
+
+        pcall(function()
+            controls.Hitbox:Set(false)
+        end)
+
+        notify("Hitboxes restored")
+    end
+})
+
+-- PLAYER
+
+toggle(
+    T.Player,
+    "Fly",
+    "Fly",
+    "Flight controls",
+
+    function(value)
+        if value then
+            bindFlight()
+        else
+            unbindFlight()
+            stopFly()
+        end
+    end
+)
+
+toggle(
+    T.Player,
+    "Noclip",
+    "Noclip",
+    "Character collision controls",
+
+    function(value)
+        if not value then
+            restoreCollision()
+        end
+    end
+)
+
+slider(
+    T.Player,
+    "Fly Speed",
+    "FlySpeed",
+    10,80,10
+)
+
+info(
+    T.Player,
+    "Flight Controls",
+    "PC: E up / Q down.\n"..
+    "Mobile: UP and DOWN appear while Fly is enabled."
+)
+
+-- EMOTES
+
+for _,name in ipairs({
+    "dance",
+    "dance2",
+    "dance3",
+    "wave",
+    "laugh",
+    "cheer",
+    "point"
+}) do
+
+    local emoteName = name
+
+    T.Emotes:Button({
+        Title = name:sub(1,1):upper()..name:sub(2),
+
+        Callback = function()
+            safe("Emote",playEmote,emoteName)
+        end
+    })
+end
+
+T.Emotes:Button({
+    Title = "Stop Emote",
+    Callback = stopEmote
+})
+
+-- TELEPORT
+
+T.Teleport:Button({
+    Title = "Teleport to Gun",
+    Icon = "map-pin",
+
+    Callback = function()
+        safe("Gun TP",teleportToGun)
+    end
+})
+
+info(
+    T.Teleport,
+    "Gun Teleport",
+    "Dropped gun detection.\n"..
+    "Available inside the WindUI menu."
+)
+
+-- BACKGROUND
+
+local backgroundID = ""
+
+T.Fondos:Input({
+    Title = "Background Image ID",
+    Placeholder = "Roblox asset ID",
+
+    Callback = function(value)
+        backgroundID = tostring(value or "")
+    end
+})
+
+T.Fondos:Button({
+    Title = "Apply Background",
+    Icon = "image",
+
+    Callback = function()
+        local id = backgroundID:match("^%d+$")
+            or backgroundID:match("^rbxassetid://(%d+)$")
+
+        if not id then
+            notify("Invalid image ID")
+            return
+        end
+
+        local ok,err = pcall(function()
+            Window:SetBackgroundImage("rbxassetid://"..id)
+
+            Window:SetBackgroundImageTransparency(
+                cfg.BackgroundTransparency
+            )
+        end)
+
+        notify(
+            ok and "Background applied"
+            or tostring(err)
+        )
+    end
+})
+
+slider(
+    T.Fondos,
+    "Background Transparency",
+    "BackgroundTransparency",
+    0,1,.05,
+
+    function(value)
+        pcall(function()
+            Window:SetBackgroundImageTransparency(value)
+        end)
+    end
+)
+
+-- THEMES
+
+local accents = {
+    "Purple","White","Blue",
+    "Red","Green","Gold"
+}
+
+local registered = {}
+
+for _,name in ipairs(accents) do
+    registered[name] = pcall(function()
+        WindUI:AddTheme({
+            Name = "Obsidian "..name,
+            Accent = C.Card,
+            Background = C.Dark,
+            Outline = C[name],
+            Text = C.White,
+            Placeholder = C.Gray,
+            Button = C.Edge,
+            Icon = C[name]
+        })
+    end)
+end
+
+dropdown(
+    T.Settings,
+    "Interface Accent",
+    "Accent",
+    accents,
+
+    function(value)
+        if registered[value] then
+            pcall(function()
+                WindUI:SetTheme("Obsidian "..value)
+            end)
+        end
+    end
+)
+
+if registered.Purple then
+    pcall(function()
+        WindUI:SetTheme("Obsidian Purple")
+    end)
+end
+
+local themes = {}
+
+pcall(function()
+    for name in pairs(WindUI:GetThemes()) do
+        table.insert(themes,name)
+    end
+
+    table.sort(themes)
+end)
+
+if #themes > 0 then
+    dropdown(
+        T.Settings,
+        "Library Theme",
+        "Theme",
+        themes,
+
+        function(value)
+            pcall(function()
+                WindUI:SetTheme(value)
+            end)
+        end
+    )
+end
+
+-- WINDUI BUTTON SETTINGS
+
+T.Settings:Button({
+    Title = "Restore WindUI Open Button",
+    Icon = "refresh-cw",
+
+    Callback = function()
+        local ok = safe("Open Button",function()
+            Window:EditOpenButton(openButtonConfig)
+        end)
+
+        notify(
+            ok and "Open button restored"
+            or "Open button unavailable"
+        )
+    end
+})
+
+-- DIAGNOSTICS
+
+T.Settings:Button({
+    Title = "Run Diagnostics",
+    Icon = "activity",
+
+    Callback = function()
+        local count = 0
+
+        print("===== MM2 V11.1 DIAGNOSTICS =====")
+        print("Player:",me.Name)
+        print("Place ID:",game.PlaceId)
+        print("Role:",confirmedRole(me))
+
+        for name,message in pairs(errors) do
+            count += 1
+            warn(name,message)
+        end
+
+        notify("Diagnostics | Errors: "..count)
+    end
+})
+
+local errorInfo = info(
+    T.Settings,
+    "Error Monitor",
+    "No errors reported"
+)
+
+-- RESET ALL FUNCTIONS
+
+T.Settings:Button({
+    Title = "Reset All Functions",
+
+    Callback = function()
+        for key,value in pairs(cfg) do
+            if type(value) == "boolean" then
+                cfg[key] = false
+
+                if controls[key] then
+                    pcall(function()
+                        controls[key]:Set(false)
+                    end)
+                end
+            end
+        end
+
+        clearHitboxes()
+        clearESP()
+        restoreCollision()
+        stopFly()
+        unbindFlight()
+        stopEmote()
+
+        notify("All functions reset")
+    end
+})
+
+info(
+    T.Settings,
+    "ADVERTENCIA",
+    "No somos responsables si te banean. "..
+    "Usa este script bajo tu propia responsabilidad."
+)
+
+T.Settings:Button({
+    Title = "Unload Script Hub",
+    Icon = "power",
+
+    Callback = function()
+        cleanup()
+    end
+})
+
+-- UPDATE LOG
+
+info(
+    T.Update,
+    "OBSIDIAN V11.1",
+
+    "+ WindUI Native Open Button\n"..
+    "+ Draggable Mobile Button\n"..
+    "+ Menu Minimize Option\n"..
+    "+ Cinematic Execution\n"..
+    "+ Murderer ESP\n"..
+    "+ Sheriff ESP\n"..
+    "+ Survivor ESP\n"..
+    "+ Dropped Gun ESP\n"..
+    "+ Hitbox Expander\n"..
+    "+ Sheriff Auto Shoot\n"..
+    "+ Fly and Noclip\n"..
+    "+ Emotes\n"..
+    "+ Gun Teleport\n"..
+    "+ Custom Backgrounds\n"..
+    "+ FPS Profile\n"..
+    "+ Diagnostics\n"..
+    "- Old Floating Profile Removed\n"..
+    "- No Floating Gun TP\n"..
+    "- No Aimbot"
+)
+
+-- FPS MONITOR
+
+local frames = 0
+local elapsed = 0
+
+connect(RS.RenderStepped,function(dt)
+    if not running then return end
+
+    frames += 1
+    elapsed += dt
+
+    if elapsed >= 1 then
+        local fps = math.floor(frames/elapsed+.5)
+
+        local markerCount = 0
+        local hitboxCount = 0
+
+        for _ in pairs(markers) do
+            markerCount += 1
+        end
+
+        for _ in pairs(hitboxes) do
+            hitboxCount += 1
+        end
+
+        setInfo(
+            fpsInfo,
+            "FPS: "..fps..
+            "\nPlayers: "..#P:GetPlayers()..
+            "\nONLINE"
+        )
+
+        setInfo(
+            espInfo,
+            "Detected markers: "..markerCount
+        )
+
+        setInfo(
+            combatInfo,
+            "Hitboxes: "..hitboxCount..
+            "\nRole: "..
+            tostring(confirmedRole(me) or "Unknown")..
+            "\nAuto Shoot: "..
+            (cfg.AutoShoot and "ON" or "OFF")
+        )
+
+        local messages = {}
+
+        for name,message in pairs(errors) do
+            table.insert(messages,name..": "..message)
+        end
+
+        setInfo(
+            errorInfo,
+            #messages > 0
+            and table.concat(messages,"\n")
+            or "No errors reported"
+        )
+
+        frames = 0
+        elapsed = 0
+    end
+end)
+
+-- MODULE CONNECTIONS
+
+local moduleTime = 0
+
+connect(RS.Heartbeat,function(dt)
+    if not running then return end
+
+    safe("Flight",updateFly)
+
+    moduleTime += dt
+
+    if moduleTime >= .25 then
+        moduleTime = 0
+
+        safe("ESP",updateESP)
+        safe("Hitbox",updateHitboxes)
+        safe("Auto Shoot",autoShoot)
+    end
+end)
+
+connect(RS.Stepped,function()
+    if running then
+        safe("Noclip",updateNoclip)
+    end
+end)
+
+-- RESPAWN
+
+connect(me.CharacterRemoving,function()
+    safe("Flight cleanup",stopFly)
+    safe("Collision cleanup",restoreCollision)
+    safe("Emote cleanup",stopEmote)
+    safe("Hitbox cleanup",clearHitboxes)
+
+    vertical = 0
+end)
+
+connect(me.CharacterAdded,function()
+    vertical = 0
+    lastShot = 0
+
+    notify("Character ready")
+end)
+
+connect(P.PlayerRemoving,function(p)
+    removeMarker(p)
+
+    if p.Character then
+        for part in pairs(hitboxes) do
+            if part:IsDescendantOf(p.Character) then
+                restoreHitbox(part)
+            end
+        end
+    end
+end)
+
+-- WINDOW EVENTS
+
+pcall(function()
+    Window:OnClose(function()
+        menuOpen = false
+    end)
+end)
+
+pcall(function()
+    Window:OnOpen(function()
+        menuOpen = true
+    end)
+end)
+
+pcall(function()
+    Window:OnDestroy(function()
+        cleanup(false)
+    end)
+end)
+
+-- EXTRA MOBILE REOPEN
+
+connect(UIS.TouchTap,function(positions,processed)
+    if not running or processed then return end
+    if type(positions) ~= "table" then return end
+
+    if #positions == 2 and not menuOpen then
+        pcall(function()
+            Window:Open()
+            menuOpen = true
+        end)
+    end
+end)
+
+-- PC KEY
+
+pcall(function()
+    Window:SetToggleKey(Enum.KeyCode.RightShift)
+end)
+
+-- START SCRIPT HUB
+
+pcall(function()
+    Window:Open()
+    T.Inicio:Select()
+end)
+
+notify("¡Bienvenido, socio!",3)
+
+print("[SCRIPT HUB V11.1 LOADED]")
+print("[MM2 | OBSIDIAN EDITION]")
+print("[WINDUI LIBRARY]")
+print("[NATIVE OPEN BUTTON ENABLED]")
